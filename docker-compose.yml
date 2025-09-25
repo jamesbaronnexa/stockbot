@@ -1,0 +1,101 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: stockbot_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./sql/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: stockbot_redis
+    ports:
+      - "6380:6379"
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    container_name: stockbot_api
+    env_file: .env
+    environment:
+      POSTGRES_HOST: timescaledb
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT}:8080"
+    volumes:
+      - ./services/api:/app
+      - ./shared:/app/shared
+
+  worker:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    container_name: stockbot_worker
+    env_file: .env
+    environment:
+      POSTGRES_HOST: timescaledb
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - timescaledb
+      - redis
+    restart: unless-stopped
+
+  paper:
+    build:
+      context: .
+      dockerfile: services/paper/Dockerfile
+    container_name: stockbot_paper
+    env_file: .env
+    environment:
+      POSTGRES_HOST: timescaledb
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - timescaledb
+      - redis
+      - worker
+    restart: unless-stopped
+
+  sentiment:
+    build:
+      context: .
+      dockerfile: services/sentiment/Dockerfile
+    container_name: stockbot_sentiment
+    env_file: .env
+    environment:
+      POSTGRES_HOST: timescaledb
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - timescaledb  # Changed from 'postgres' to 'timescaledb'
+      - redis
+    restart: unless-stopped
+
+  broker:
+    build:
+      context: .
+      dockerfile: services/broker/Dockerfile
+    container_name: stockbot_broker
+    env_file: .env
+    environment:
+      POSTGRES_HOST: timescaledb
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - timescaledb
+      - redis
+    restart: unless-stopped
+
+volumes:
+  db_data:
